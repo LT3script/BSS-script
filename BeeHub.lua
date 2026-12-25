@@ -129,7 +129,7 @@ local F = {
 	walkspeed = false, wsValue = 30, jumppower = false, jumpH = 14, fly = false, flySpeed = 70,
 	antiafk = true,
 	-- pickup
-	royalJelly = true, autoPickup = false,
+	autoPickup = false,
 	mobEsp = false, playerEsp = false, tokenEsp = false, espDist = 400, hud = true,
 	menuKey = "Insert", accent = "Honey", menuW = 760, legit = false, cursorFix = autoInset, cursorDot = IS_MATCHA,
 	-- farm extras
@@ -146,10 +146,6 @@ local F = {
 	-- teleport picks
 	tpField = "Sunflower Field", tpNpc = "", tpToy = "",
 	-- rare items / token priority (lists are comma separated names)
-	rareTp = false, rareRange = 1500, rareSpeed = 150,
-	rareList = "Diamond Egg,Gold Egg,Mythic Egg,Star Jelly,Star Treat,Royal Jelly,Magic Bean,Ticket,Glitter,Enzymes,Oil,Glue,Tropical Drink,Cloud Vial,Field Dice,Smooth Dice,Loaded Dice,Purple Potion,Super Smoothie,Atomic Treat,Neonberry,Bitterberry,Spirit Petal,Present,Snowflake,Gumdrops,Red Extract,Blue Extract,Jelly Beans,Translator,Stinger,Sticker,Honeysuckle,Whirligig,Swirled Wax,Caustic Wax,Hard Wax,Soft Wax,Turpentine,Micro-Converter,Box-O-Frogs,Bloom Shaker,Holiday Token,Festive Bean,Marshmallow Bee,Beequip Case,Nectar Shower Vial",
-	prioTokens = true,
-	prioList = "Inspire,Melody,Focus,Baby Love,Pollen Mark,Honey Mark,Precise Mark,Festive Mark,Red Boost,Blue Boost,White Boost,Bomb Combo,Star,Coconut Combo",
 	skipList = "", espMode = "All tokens", espList = "Royal Jelly,Star Jelly,Mythic Egg,Diamond Egg,Gold Egg,Ticket,Red Petal", espUnknown = true, catchFalling = true, catchPetals = true, dodgeDisks = true,
 	-- stickers / mobs / quests
 	autoStickers = false, stickerMins = 3,
@@ -157,7 +153,7 @@ local F = {
 	autoQuest = false, questMins = 5, questBees = 25, dlgClicks = 30, dlgDelay = 0.1, questRefresh = 45,
 	hoverBoss = true, hoverHeight = 14, viciousHeight = 22, riseDelay = 3, fieldTouch = 5, closeBeeCard = true, eventsFirst = true, sproutLootSecs = 30,
 	sproutList = "Sticker,Supreme,Legendary,Festive,Epic,Gummy,Moon,Rare,Common,Debug,Unknown",
-	sproutDrops = "Diamond Egg,Mythic Egg,Gold Egg,Star Jelly,Glitter,Royal Jelly,Glue,Enzymes,Oil,Red Extract,Blue Extract", dlgKey = "F8", dlgSpotX = 0, dlgSpotY = 0,
+	dlgKey = "F8", dlgSpotX = 0, dlgSpotY = 0,
 	questNpcs = "Black Bear,Brown Bear,Mother Bear,Panda Bear,Science Bear,Polar Bear,Bucko Bee,Riley Bee,Honey Bee",
 }
 for i = 1, 7 do
@@ -204,6 +200,7 @@ local function loadConfig()
 	return true
 end
 local hadConfig = loadConfig()
+F.fieldSpeed = math.min(F.fieldSpeed, 60) -- older saves could be faster than the new limit
 F.autofarm = false -- never start farming by itself
 
 ------------------------------------------------------------------------------------------
@@ -372,7 +369,6 @@ Q.TOK = {
 	["1442764904"] = "Bomb (white burst)", ["1104415222"] = "Dotted ability",
 	["2306224708"] = "Moon Charm",
 }
-Q.RJ_ID = "1471882621"
 -- extra / corrected names from BeeHub_tokennames.txt, one "pictureId=Name" per line (wins over the table above)
 pcall(function()
 	local txt = readfile("BeeHub_tokennames.txt")
@@ -454,12 +450,6 @@ Beequip Case,Cog,Broken Drive,White Drive,Red Drive,Blue Drive,Glitched Drive,Co
 Motivating Vial,Refreshing Vial,Nectar Shower Vial,Treat,Blueberry,Strawberry,Pineapple,Sunflower Seed,Coconut]]):gsub("\n", ""):gmatch("[^,]+") do
 	Q.ITEMS[n] = true
 end
-function Q.itemList()
-	local out = {}
-	for n in pairs(Q.ITEMS) do out[#out + 1] = n end
-	table.sort(out)
-	return out
-end
 -- petal labels on Token ESP use the petal's own colour (black / grey brightened so they're readable)
 Q.PETAL_COL = {}
 for _, p in ipairs(Q.PETALS) do
@@ -540,8 +530,7 @@ function Q.fieldCatch(zone, from)
 		local best, bd, bn = nil, math.huge, nil
 		for _, p in ipairs(Q.petals) do
 			if inF(p.pos, 8) and not Q.has("skipList", p.name) then
-				-- picked (priority / rare) petals win over the rest
-				local dist = flatDist(from, p.pos) - ((Q.has("prioList", p.name) or Q.has("rareList", p.name)) and 1000 or 0)
+				local dist = flatDist(from, p.pos)
 				if dist < bd then best, bd, bn = p, dist, p.name end
 			end
 		end
@@ -1516,13 +1505,12 @@ end
 
 -- tokens -----------------------------------------------------------------------------------
 local tokenCache, tokenT = {}, 0
-local rjCache = {}
 local tried = {}
 local function tokenKey(p) return math.floor(p.X) .. "," .. math.floor(p.Z) end
 local function tokens()
 	if tick() - tokenT > 0.25 then
 		tokenT = tick()
-		tokenCache, rjCache = {}, {}
+		tokenCache = {}
 		local info = {}
 		local ok, list = pcall(function() return workspace.Collectibles:GetChildren() end)
 		if ok then
@@ -1538,7 +1526,6 @@ local function tokens()
 					-- skipped tokens are left out of normal grabbing completely
 					if not (name and Q.has("skipList", name)) then tokenCache[#tokenCache + 1] = pos end
 					info[#info + 1] = { pos = pos, name = name, id = id }
-					if id == Q.RJ_ID then rjCache[#rjCache + 1] = pos end -- (old picture id was the Diamond Egg)
 				end
 			end
 		end
@@ -1559,11 +1546,7 @@ function Q.tokenAt(pos)
 	end
 	return false
 end
-local function royalJellies()
-	tokens()
-	return rjCache
-end
--- nearest free token (or royal jelly) within range of a point
+-- nearest free token within range of a point
 local function nearestOf(list, from, range)
 	local best, bd = nil, range
 	local now = tick()
@@ -1576,7 +1559,7 @@ local function nearestOf(list, from, range)
 	return best
 end
 -- fly onto a token; if we can't get there (death / yanked back) skip that spot for 10 min
-local function grabToken(pos, abort, speed)
+local function grabToken(pos, abort)
 	local key = tokenKey(pos)
 	tried[key] = tick() + 4
 	-- stop flying if the token disappears on the way (someone took it / it timed out / we touched it)
@@ -1586,7 +1569,7 @@ local function grabToken(pos, abort, speed)
 		if not Q.tokenAt(pos) then gone = true return true end
 		return false
 	end
-	local ok = travel(pos + Vector3.new(0, 2, 0), speed or F.travelSpeed, ab)
+	local ok = travel(pos + Vector3.new(0, 2, 0), math.min(F.fieldSpeed, 60), ab)
 	if not ok then
 		if gone then
 			local hrp = root()
@@ -1627,19 +1610,6 @@ local function bestToken(zone, from)
 	local zp, zs = zone.Position, zone.Size
 	local best, bd = nil, F.tokenRange
 	local now = tick()
-	-- priority tokens in the field come first, wherever they are in it
-	if F.prioTokens then
-		tokens()
-		local pd = math.huge
-		for _, e in ipairs(Q.tokInfo) do
-			if e.name and (Q.has("prioList", e.name) or Q.has("rareList", e.name)) and inZone(e.pos, zone)
-				and (tried[tokenKey(e.pos)] or 0) < now and not (F.avoid and threatNear(e.pos, F.avoidDist * 0.6)) then
-				local d = (e.pos - from).Magnitude
-				if d < pd then best, pd = e.pos, d end
-			end
-		end
-		if best then return best, true end
-	end
 	local list = {}
 	if F.tokens then for _, p in ipairs(tokens()) do list[#list + 1] = p end end
 	if F.bubbles then for _, p in ipairs(bubbles()) do list[#list + 1] = p end end
@@ -1654,28 +1624,6 @@ local function bestToken(zone, from)
 	end
 	return best
 end
--- nearest picked token outside your field: rare list anywhere in range, priority list close by
-function Q.pickedNear(from, zone)
-	if not F.prioTokens then return nil end
-	tokens()
-	local now = tick()
-	local best, bd, bname = nil, math.huge, nil
-	for _, e in ipairs(Q.tokInfo) do
-		if e.name and (tried[tokenKey(e.pos)] or 0) < now and not (zone and inZone(e.pos, zone)) then
-			local d = (e.pos - from).Magnitude
-			local want = d < (F.tokenRange * 2) and Q.has("prioList", e.name)
-			if want and d < bd and not (F.avoid and threatNear(e.pos, F.avoidDist * 0.6)) then
-				best, bd, bname = e.pos, d, e.name
-			end
-		end
-	end
-	return best, bname
-end
-function Q.got(name)
-	session.rare = (session.rare or 0) + 1
-	toast("Picked up " .. tostring(name), "Rare / priority token")
-end
-
 -- field movement patterns ------------------------------------------------------------------
 local pat = { i = 0, a = 0 }
 local function nextPoint(zone)
@@ -1740,64 +1688,13 @@ threatNear = function(p, range)
 	return best
 end
 
--- built-in ranking, most valuable first (not shown in the menu)
-Q.RANK = {}
-do
-	local i = 0
-	for n in ([[Mythic Egg,Sticker,Diamond Egg,Star Jelly,Gold Egg,Beequip Case,Glitched Drive,Super Smoothie,Turpentine,Swirled Wax,
-Caustic Wax,Loaded Dice,Star Treat,Atomic Treat,Silver Egg,Box-O-Frogs,Cog,Marshmallow Bee,Spirit Petal,Smooth Dice,Robo Pass,
-Nectar Shower Vial,Purple Potion,Glitter,Moon Charm,Hard Wax,Magic Bean,Festive Bean,Present,Translator,Tropical Drink,Glue,Enzymes,Oil,
-Neonberry,Bitterberry,Royal Jelly,Ticket,Ant Pass,Cloud Vial,Field Dice,Micro-Converter,Stinger,Red Extract,Blue Extract,
-Soft Wax,Comforting Vial,Invigorating Vial,Satisfying Vial,Motivating Vial,Refreshing Vial,Broken Drive,White Drive,Red Drive,
-Blue Drive,Bloom Shaker,Whirligig,Holiday Token,Snowflake,Plastic Egg,Jelly Beans,Gumdrops,Honeysuckle,Coconut,Pineapple,
-Strawberry,Blueberry,Sunflower Seed,Treat]]):gsub("\n", ""):gmatch("[^,]+") do
-		i = i + 1
-		Q.RANK[n] = i
-	end
-end
--- two groups: items ticked in "Which items" always go first, then every other item. Lower score = first
-function Q.rareScore(name)
-	return (Q.RANK[name] or 999) + (Q.has("rareList", name) and 0 or 1000)
-end
--- best item on the ground in range (closest if two are equal). others = true also looks at unticked items
-function Q.rareTarget(from, others)
-	if not F.rareTp then return nil end
-	tokens()
-	local now = tick()
-	local best, bd, bname, bs = nil, math.huge, nil, math.huge
-	for _, e in ipairs(Q.tokInfo) do
-		local n = e.name
-		if n and Q.ITEMS[n] and (tried[tokenKey(e.pos)] or 0) < now then
-			local ticked = Q.has("rareList", n)
-			if ticked or (others and not Q.has("skipList", n)) then
-				local d = (e.pos - from).Magnitude
-				local sc = Q.rareScore(n)
-				if d < F.rareRange and (sc < bs or (sc == bs and d < bd)) then best, bd, bname, bs = e.pos, d, n, sc end
-			end
-		end
-	end
-	return best, bname
-end
--- used while flying to one: give up on it only if something higher up shows up
-function Q.betterRare(name)
-	local hrp = root()
-	if not hrp then return false end
-	local _, n = Q.rareTarget(hrp.Position, true)
-	return n ~= nil and Q.rareScore(n) < Q.rareScore(name)
-end
--- true while one is waiting, so walking / flying / converting stop for it
-function Q.rareNow()
-	if not (F.rareTp and F.autofarm) then return false end
-	local hrp = root()
-	return hrp ~= nil and Q.rareTarget(hrp.Position) ~= nil
-end
 -- also drop what we're doing the moment a followed sprout pops, so we don't fly off to a field first
 function Q.popped()
 	if Q.loot then return false end
 	Q.watchSprouts()
 	return Q.loot ~= nil
 end
-local function farmAbort() return stopFarm() or Q.popped() or Q.rareNow() end
+local function farmAbort() return stopFarm() or Q.popped() end
 
 local function walkTo(pos, maxTime, fleeing)
 	local t0 = tick()
@@ -1822,7 +1719,7 @@ local function walkTo(pos, maxTime, fleeing)
 				Q.walkStep(h, hrp, Vector3.new(pos.X, p.Y, pos.Z), dt)
 			end
 		else
-			local step = math.min(flat.Magnitude, F.fieldSpeed * dt)
+			local step = math.min(flat.Magnitude, math.min(F.fieldSpeed, 60) * dt)
 			local np = p + flat.Unit * step
 			np = Vector3.new(np.X, pos.Y + hopY(), np.Z)
 			setPos(hrp, np, pos)
@@ -1861,7 +1758,7 @@ end
 
 local forceConvert = false
 local function convert(abort)
-	abort = abort or function() return stopFarm() or Q.rareNow() end
+	abort = abort or stopFarm
 	if converting then return end
 	local hive = myHive()
 	if not hive then
@@ -2228,35 +2125,17 @@ function Q.watchSprouts()
 		end
 	end
 end
+-- closest token around the popped sprout; honey is left on the ground
 function Q.lootTarget(from)
 	tokens()
 	local now = tick()
-	local function nearest(name)
-		local best, bd, bname = nil, math.huge, nil
-		for _, e in ipairs(Q.tokInfo) do
-			local flat = Vector3.new(e.pos.X - Q.loot.pos.X, 0, e.pos.Z - Q.loot.pos.Z).Magnitude
-			if flat < 110 and (tried[tokenKey(e.pos)] or 0) < now and (not name or e.name == name)
-				and not (e.name and Q.has("skipList", e.name)) then
-				local d = (e.pos - from).Magnitude
-				if d < bd then best, bd, bname = e.pos, d, e.name or "no name" end
-			end
-		end
-		return best, bname
-	end
-	for name in (F.sproutDrops or ""):gmatch("[^,]+") do
-		local pos, n = nearest(name)
-		if pos then return pos, n end
-	end
-	-- then: items by the hidden ranking, then tokens the hub can't name (moon charms may be one), then the rest
-	local best, bd, bname, bs = nil, math.huge, nil, math.huge
+	local best, bd, bname = nil, math.huge, nil
 	for _, e in ipairs(Q.tokInfo) do
 		local flat = Vector3.new(e.pos.X - Q.loot.pos.X, 0, e.pos.Z - Q.loot.pos.Z).Magnitude
-		if flat < 110 and (tried[tokenKey(e.pos)] or 0) < now and not (e.name and Q.has("skipList", e.name)) then
-			local sc = 3000
-			if e.name and Q.ITEMS[e.name] then sc = Q.RANK[e.name] or 999
-			elseif not e.name or e.name:find("^Unknown") then sc = 2000 end
+		if flat < 110 and (tried[tokenKey(e.pos)] or 0) < now and e.name ~= "Honey"
+			and not (e.name and Q.has("skipList", e.name)) then
 			local d = (e.pos - from).Magnitude
-			if sc < bs or (sc == bs and d < bd) then best, bd, bname, bs = e.pos, d, e.name or "no name", sc end
+			if d < bd then best, bd, bname = e.pos, d, e.name or "no name" end
 		end
 	end
 	return best, bname
@@ -2293,16 +2172,6 @@ local function farmTick()
 	end
 
 	Q.watchSprouts()
-	do
-		local pos, name = Q.rareTarget(hrp.Position)
-		if pos then
-			Q.stopHover()
-			state = "Getting " .. name
-			inFieldNow = false
-			if grabToken(pos, function() return stopFarm() or Q.betterRare(name) end, F.rareSpeed) then Q.got(name) end
-			return
-		end
-	end
 	if Q.loot then
 		local pos, name = Q.lootTarget(hrp.Position)
 		if tick() >= Q.loot.stop or (not pos and tick() - Q.loot.last >= 5) then
@@ -2313,7 +2182,7 @@ local function farmTick()
 			if pos then
 				Q.loot.last = tick()
 				state = "Sprout drop: " .. name
-				grabToken(pos, function() return farmAbort() or not Q.loot or tick() >= Q.loot.stop end, F.rareSpeed)
+				grabToken(pos, function() return farmAbort() or not Q.loot or tick() >= Q.loot.stop end)
 			else
 				state = "Waiting for sprout drops"
 				task.wait(0.2)
@@ -2347,39 +2216,6 @@ local function farmTick()
 		return
 	end
 	Q.stopHover()
-	-- then every other item on the ground, by the built-in ranking
-	do
-		local pos, name = Q.rareTarget(hrp.Position, true)
-		if pos then
-			state = "Getting " .. name
-			inFieldNow = false
-			grabToken(pos, function() return stopFarm() or Q.betterRare(name) end, F.rareSpeed)
-			return
-		end
-	end
-	-- priority tokens near the field
-	do
-		local pos, name = Q.pickedNear(hrp.Position, zone)
-		if pos then
-			state = "Getting " .. name
-			inFieldNow = false
-			if grabToken(pos, stopFarm, F.rareSpeed) then Q.got(name) end
-			return
-		end
-	end
-	-- royal jelly anywhere nearby: go get it, then come back
-	if F.royalJelly then
-		local rj = nearestOf(royalJellies(), hrp.Position, (F.tokenRange * 2.5))
-		if rj and not (F.avoid and threatNear(rj, F.avoidDist * 0.6)) then
-			state = "Grabbing royal jelly"
-			inFieldNow = false
-			if grabToken(rj, stopFarm) then
-				session.rj = (session.rj or 0) + 1
-				toast("Royal jelly", "Picked one up")
-			end
-			return
-		end
-	end
 	local zp, zs = zone.Position, zone.Size
 	local p = hrp.Position
 	local inField = math.abs(p.X - zp.X) < zs.X / 2 + 2 and math.abs(p.Z - zp.Z) < zs.Z / 2 + 2 and math.abs(p.Y - zp.Y) < 25
@@ -3263,15 +3099,12 @@ local function gatherEsp()
 		local mode = F.espMode
 		for _, it in ipairs(list) do
 			if #espTargets >= ESP_N then break end
-			local rare, prio = Q.has("rareList", it.name), Q.has("prioList", it.name)
 			local unknown = it.id ~= nil and not Q.TOK[it.id]
 			local want
 			if mode == "Selected only" then want = Q.has("espList", it.name)
-			elseif mode == "Rare + priority" then want = rare or prio or it.petal
 			else want = not unknown or F.espUnknown end
 			if want then
-				local col = (it.petal and Q.PETAL_COL[it.name]) or (rare and Color3.fromRGB(255, 110, 230))
-					or (prio and C.accent) or (unknown and Color3.fromRGB(255, 220, 80)) or Color3.fromRGB(235, 235, 240)
+				local col = (it.petal and Q.PETAL_COL[it.name]) or (unknown and Color3.fromRGB(255, 220, 80)) or Color3.fromRGB(235, 235, 240)
 				add(it.pos + Vector3.new(0, 2, 0), it.name, col, false)
 			end
 		end
@@ -3378,12 +3211,12 @@ function Q.matScan()
 	if m.box and tick() - m.seenAt > 60 then m.box = nil end -- the screen was rebuilt (respawn): look again
 	m.wait = math.max(0.5, (tick() - t0) * 10) -- slow executor = look less often
 end
--- "Royal Jelly x3" lines, most valuable first
+-- "Royal Jelly x3" lines, most collected first
 function Q.matList()
 	local names = {}
 	for n in pairs(Q.mats.items) do names[#names + 1] = n end
 	table.sort(names, function(a, b)
-		local ra, rb = Q.RANK[a] or 999, Q.RANK[b] or 999
+		local ra, rb = -Q.mats.items[a], -Q.mats.items[b]
 		if ra ~= rb then return ra < rb end
 		return a < b
 	end)
@@ -3467,7 +3300,6 @@ function Q.hookFields()
 		{ "Honey / hour", fmt(dt > 5 and (stat("Honey") - session.honey0) / dt * 3600 or 0) },
 		{ "Bag", fmt(stat("Pollen")) .. " / " .. fmt(stat("Capacity")) },
 		{ "Converts", tostring(session.converts) }, { "Tokens", tostring(session.tokens) },
-		{ "Royal jelly grabbed", tostring(session.rj or 0) }, { "Rare items grabbed", tostring(session.rare or 0) },
 		{ "Deaths", tostring(session.deaths) }, { "Kills", tostring(Q.kills) }, { "Running for", fmtTime(dt) },
 	}
 	rest[#rest + 1] = { "Vicious Bees", tostring(Q.done.vicious) }
@@ -3583,7 +3415,7 @@ do
 	s:Dropdown("Field", "field", fieldNames, nil, "Field to farm in (Hub Field = the trade hub field)")
 	s:Dropdown("Pattern", "pattern", { "Random", "Snake", "Circle", "Center" }, nil, "How you move around the field")
 	s:Slider("Field area", "fieldArea", 20, 100, 5, "%", nil, "How much of the field to use")
-	s:Slider("Walk speed in field", "fieldSpeed", 10, 80, 1, "", nil, "Studs per second while farming")
+	s:Slider("Walk speed in field", "fieldSpeed", 10, 60, 1, "", nil, "Studs per second while farming and picking up tokens")
 	s:Slider("Travel speed", "travelSpeed", 30, 300, 5, "", nil, "Studs per second flying between places")
 
 	local w = farm:Section("Swing & tokens", "Right")
@@ -3591,7 +3423,6 @@ do
 	w:Slider("Swing delay", "swingDelay", 0.05, 0.5, 0.01, "s")
 	w:Toggle("Close bee cards", "closeBeeCard", nil, "If a swing clicks a bee and opens its stats, press its X")
 	w:Toggle("Park mouse in center", "parkMouse", nil, "Moves the mouse to the screen center before each swing so it never clicks game buttons")
-	w:Toggle("Collect tokens", "tokens", nil, "Walks onto tokens that drop in your field")
 
 	local c = farm:Section("Converting", "Right")
 	c:Toggle("Auto convert", "autoconvert", nil, "Goes to your hive and makes honey when your bag is full")
@@ -3618,12 +3449,12 @@ do
 	st:Label(function() return "Honey: " .. fmt(stat("Honey")) end)
 	st:Label(function() return "Gained: +" .. fmt(stat("Honey") - session.honey0) .. "  (" .. fmt(honeyRate()) .. "/h)" end)
 	st:Label(function() return "Converts: " .. session.converts .. "   Tokens: " .. session.tokens .. "   Deaths: " .. session.deaths end)
-	st:Label(function() return "Royal jelly: " .. (session.rj or 0) .. "   Rare items: " .. (session.rare or 0) .. "   Kills: " .. Q.kills end)
+	st:Label(function() return "Kills: " .. Q.kills end)
 	st:Label(function() return "Session: " .. fmtTime(tick() - session.t0) end)
 	st:Button("Unstuck (F7)", function() Q.unstuck("button") end)
 	st:Button("Reset stats", function()
-		session.t0, session.honey0, session.converts, session.tokens, session.deaths, session.rj = tick(), stat("Honey"), 0, 0, 0, 0
-		session.rare, Q.mats.items = 0, {}
+		session.t0, session.honey0, session.converts, session.tokens, session.deaths = tick(), stat("Honey"), 0, 0, 0
+		Q.mats.items = {}
 		Q.done = { vicious = 0, windy = 0, sprout = 0, rarity = {} }
 	end)
 
@@ -3722,18 +3553,7 @@ do
 	local sp = evTab:Section("Sprouts", "Right")
 	sp:Label(function() return Q.texStatus() end)
 	sp:MultiDrop("Sprouts to go after", "sproutList", Q.SPROUTS, "Only ticked rarities are followed (needs Follow sprouts)")
-	sp:MultiDrop("Drop priority", "sproutDrops", Q.itemList, "Picked up in the order you tick them. Untick and tick again to move one to the end")
 	sp:Slider("Stop collecting after", "sproutLootSecs", 10, 60, 5, "s", nil, "Hard limit after a sprout pops. It also stops after 5s with nothing to pick up")
-	for i = 1, 4 do
-		sp:Label(function()
-			local n = 0
-			for item in (F.sproutDrops or ""):gmatch("[^,]+") do
-				n = n + 1
-				if n == i then return i .. ". " .. item end
-			end
-			return ""
-		end)
-	end
 	sp:Label(function()
 		for _, e in ipairs(events()) do
 			if e.kind == "sprout" then return "Now: " .. e.rarity .. " (" .. tostring(e.rgb) .. ")" end
@@ -3755,55 +3575,16 @@ end
 -- TOKENS (rare items + priority)
 do
 	local tk = newTab("Tokens")
-	local rg = tk:Section("Range", "Left")
-	rg:Slider("Grab range", "tokenRange", 10, 120, 5, "", nil, "Nearby tokens: in your field and with Autofarm off. Priority tokens reach 2x this, royal jelly 2.5x")
-	rg:Slider("Rare item range", "rareRange", 100, 5000, 50, "", nil, "How far away a ticked or rare item is fetched from")
-
-	local r = tk:Section("Rare items", "Left")
-	r:Toggle("Auto TP to rare items", "rareTp", nil, "Flies to items in range: your ticked ones first (they interrupt anything), then all other items")
-	r:Slider("TP speed", "rareSpeed", 50, 300, 5, "", nil, "Studs per second flying to rare / priority tokens")
-	r:MultiDrop("Which items", "rareList", Q.itemList, "Click rows to tick / untick. These are fetched before anything else")
-	r:Label(function()
-		if not F.rareTp then return "Off - turn it on above" end
-		local hrp = root()
-		if not hrp then return "" end
-		tokens()
-		local c = 0
-		for _, e in ipairs(Q.tokInfo) do
-			if e.name and Q.has("rareList", e.name) and (e.pos - hrp.Position).Magnitude < F.rareRange then c = c + 1 end
-		end
-		return c .. " picked rare items in range"
-	end)
-	r:Button("Untick all", function() F.rareList = "" Win.dirty = true end)
-
-	local n = tk:Section("Picked tokens near you", "Left")
-	for i = 1, 4 do
-		n:Label(function()
-			local hrp = root()
-			if not hrp then return "" end
-			tokens()
-			local list = {}
-			for _, e in ipairs(Q.tokInfo) do
-				if e.name and (Q.has("rareList", e.name) or Q.has("prioList", e.name)) then
-					list[#list + 1] = { e.name, (e.pos - hrp.Position).Magnitude }
-				end
-			end
-			table.sort(list, function(a, b) return a[2] < b[2] end)
-			local e = list[i]
-			if not e then return i == 1 and "None right now" or "" end
-			return e[1] .. "  [" .. math.floor(e[2]) .. " studs]"
-		end, i == 1 and C.text or C.dim)
-	end
-
-	local p = tk:Section("Token priority", "Right")
-	p:Toggle("Token priority", "prioTokens", nil, "Picked tokens are grabbed first in your field, and fetched from nearby")
-	p:MultiDrop("Priority tokens", "prioList", Q.tokenList, "Click rows to tick / untick. Unknown ones (new petals etc) are at the top")
-	p:Button("Untick all", function() F.prioList = "" Win.dirty = true end)
+	local c = tk:Section("Collect tokens", "Left")
+	c:Toggle("While farming", "tokens", nil, "Walks onto tokens that drop in your field")
+	c:Toggle("When Autofarm is off", "autoPickup", nil, "Walks onto tokens close to you")
+	c:Slider("Grab range", "tokenRange", 10, 120, 5, "", nil, "Only grab tokens this close to you")
+	c:Label(function() return "Speed: Farm > Walk speed in field (max 60)" end, C.dim)
 
 	local sk = tk:Section("Skip tokens / falling", "Right")
 	sk:MultiDrop("Don't grab these", "skipList", Q.tokenList, "The farm won't go for these tokens (it can still walk over one by accident)")
 	sk:Button("Untick all", function() F.skipList = "" Win.dirty = true end)
-	sk:Toggle("Catch petals", "catchPetals", nil, "Runs under petals dropping in your field. Ticked (priority) petals first, skipped ones never")
+	sk:Toggle("Catch petals", "catchPetals", nil, "Runs under petals dropping in your field. Skipped ones are ignored")
 	sk:Toggle("Catch falling coconuts / stars", "catchFalling", nil, "Stands in green landing circles while farming. Coconuts build Coconut Combo")
 	sk:Toggle("Dodge red landing circles", "dodgeDisks", nil, "Steps out of red circles (crab coconuts, coal...) before they hit")
 
@@ -4011,49 +3792,20 @@ do
 	a:Toggle("Anti-AFK", "antiafk", nil, "Nudges the game about once a minute so you don't get kicked for idling")
 end
 
--- PICKUP
-local pickTab = newTab("Pickup")
-do
-	local r = pickTab:Section("Royal jelly", "Left")
-	r:Toggle("Grab royal jelly", "royalJelly", nil, "While farming it is fetched automatically. When idle it also needs 'Pick up tokens near you'")
-	r:Label(function()
-		local hrp = root()
-		if not hrp then return "" end
-		local c = 0
-		for _, p in ipairs(royalJellies()) do
-			if (p - hrp.Position).Magnitude <= (F.tokenRange * 2.5) then c = c + 1 end
-		end
-		return "In range: " .. c .. "   Picked up: " .. (session.rj or 0)
-	end)
-
-	local k = pickTab:Section("Tokens near you", "Right")
-	k:Toggle("Pick up tokens near you", "autoPickup", nil, "Walks onto tokens close to you while Autofarm is OFF (royal jelly too, if ticked). Autofarm does its own grabbing")
-	k:Label(function()
-		local hrp = root()
-		if not hrp then return "" end
-		local c = 0
-		for _, p in ipairs(tokens()) do
-			if (p - hrp.Position).Magnitude <= F.tokenRange then c = c + 1 end
-		end
-		return c .. " tokens in range"
-	end)
-	k:Label(function() return "Status: " .. (Q.pickStatus or "Off") end)
-end
-
 -- VISUALS
 local visTab = newTab("Visuals")
 do
 	local e = visTab:Section("ESP", "Left")
 	e:Toggle("Mob ESP", "mobEsp", nil, "Names + distance over monsters, sprouts and puffshrooms")
 	e:Toggle("Player ESP", "playerEsp", nil, "Names + distance over other players")
-	e:Toggle("Token ESP", "tokenEsp", nil, "Names over tokens and falling petals. Pink = rare, accent colour = priority, yellow = unknown")
+	e:Toggle("Token ESP", "tokenEsp", nil, "Names over tokens and falling petals. Yellow = unknown")
 	e:Slider("ESP distance", "espDist", 50, 2000, 25, "", nil, "Only draw things this close to you (max 60 labels at once)")
 
 	local h = visTab:Section("HUD", "Left")
 	h:Toggle("Stats HUD", "hud", nil, "Small box in the top left: honey, bag, honey per hour, status")
 
 	local k = visTab:Section("Token ESP shows", "Right")
-	k:Dropdown("Show", "espMode", { "All tokens", "Rare + priority", "Selected only" }, nil, "Which tokens get a label")
+	k:Dropdown("Show", "espMode", { "All tokens", "Selected only" }, nil, "Which tokens get a label")
 	k:MultiDrop("Selected tokens", "espList", Q.tokenList, "Used when Show = Selected only")
 	k:Toggle("Show unknown tokens", "espUnknown", nil, "Yellow 'Unknown 123..' labels for tokens the hub has no name for")
 end
@@ -4109,6 +3861,7 @@ function Q.toggleFarm()
 end
 function Q.reloadCfg()
 	local ok = loadConfig()
+	F.fieldSpeed = math.min(F.fieldSpeed, 60)
 	F.autofarm = false
 	if ok then
 		setAccent(F.accent)
@@ -4466,30 +4219,18 @@ function Q.pickupTick()
 	if F.autofarm or toyBusy or converting or F.fly or Q.uiBusy then Q.pickStatus = "Paused" return end
 	local hrp, h = root(), hum()
 	if not hrp or not h or h.Health <= 0 then return end
-	local pos, label
-	if F.royalJelly then
-		pos = nearestOf(royalJellies(), hrp.Position, (F.tokenRange * 2.5))
-		if pos then label = "Royal jelly" end
-	end
-	if not pos then
-		pos = nearestOf(tokens(), hrp.Position, F.tokenRange)
-		if pos then label = "Token" end
-	end
+	local pos = nearestOf(tokens(), hrp.Position, F.tokenRange)
 	if not pos then Q.pickStatus = "Nothing in range" return end
 	toyBusy = true
 	Q.beat = tick()
-	state = "Pickup: " .. label
-	Q.pickStatus = "Getting " .. label
+	state = "Pickup: Token"
+	Q.pickStatus = "Getting a token"
 	local gen = Q.gen
-	local ok, got = pcall(grabToken, pos, function()
+	pcall(grabToken, pos, function()
 		return not running or F.autofarm or Q.gen ~= gen or not F.autoPickup
 	end)
 	toyBusy = false
 	setCollide(true)
-	if ok and got and label == "Royal jelly" then
-		session.rj = (session.rj or 0) + 1
-		toast("Royal jelly", "Picked one up")
-	end
 	if tostring(state):find("^Pickup") then state = "Idle" end
 	Q.pickStatus = "Idle"
 end
