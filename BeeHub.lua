@@ -367,7 +367,7 @@ Q.TOK = {
 	["4097473201"] = "Dark Heat", ["1753904608"] = "Tabby Love", ["2305425690"] = "Puppy Love", ["8243095906"] = "Gummyball",
 	["17362698291"] = "Coconut Combo", ["1472108387"] = "Honey Sack", ["1472135114"] = "Honey",
 	["1442764904"] = "Bomb (white burst)", ["1104415222"] = "Dotted ability",
-	["2306224708"] = "Moon Charm",
+	["2306224708"] = "Moon Charm", ["6077173317"] = "Gingerbread Bear",
 }
 -- extra / corrected names from BeeHub_tokennames.txt, one "pictureId=Name" per line (wins over the table above)
 pcall(function()
@@ -445,10 +445,19 @@ Q.ITEMS = {}
 for n in ([[Diamond Egg,Gold Egg,Silver Egg,Mythic Egg,Plastic Egg,Star Jelly,Star Treat,Royal Jelly,Magic Bean,Ticket,Glitter,Enzymes,Oil,Glue,
 Tropical Drink,Cloud Vial,Field Dice,Smooth Dice,Loaded Dice,Purple Potion,Super Smoothie,Atomic Treat,Neonberry,Bitterberry,Spirit Petal,
 Present,Snowflake,Gumdrops,Red Extract,Blue Extract,Ant Pass,Robo Pass,Jelly Beans,Translator,Stinger,Sticker,Honeysuckle,Whirligig,
-Moon Charm,Soft Wax,Hard Wax,Caustic Wax,Swirled Wax,Turpentine,Micro-Converter,Box-O-Frogs,Bloom Shaker,Holiday Token,Marshmallow Bee,Festive Bean,
+Moon Charm,Gingerbread Bear,Soft Wax,Hard Wax,Caustic Wax,Swirled Wax,Turpentine,Micro-Converter,Box-O-Frogs,Bloom Shaker,Holiday Token,Marshmallow Bee,Festive Bean,
 Beequip Case,Cog,Broken Drive,White Drive,Red Drive,Blue Drive,Glitched Drive,Comforting Vial,Invigorating Vial,Satisfying Vial,
 Motivating Vial,Refreshing Vial,Nectar Shower Vial,Treat,Blueberry,Strawberry,Pineapple,Sunflower Seed,Coconut]]):gsub("\n", ""):gmatch("[^,]+") do
 	Q.ITEMS[n] = true
+end
+-- pickup order: 1 = hard to get items, 2 = common food (and buffs / anything else), 3 = honey
+Q.LOW = { Treat = true, ["Sunflower Seed"] = true, Blueberry = true, Strawberry = true, Pineapple = true }
+Q.tierAt = {}
+function Q.isItem(n) return n ~= nil and (Q.ITEMS[n] or (n:find(" Petal$") ~= nil)) == true end
+function Q.tier(n)
+	if n == "Honey" then return 3 end
+	if Q.isItem(n) and not Q.LOW[n] then return 1 end
+	return 2
 end
 -- petal labels on Token ESP use the petal's own colour (black / grey brightened so they're readable)
 Q.PETAL_COL = {}
@@ -1511,6 +1520,7 @@ local function tokens()
 	if tick() - tokenT > 0.25 then
 		tokenT = tick()
 		tokenCache = {}
+		Q.tierAt = {}
 		local info = {}
 		local ok, list = pcall(function() return workspace.Collectibles:GetChildren() end)
 		if ok then
@@ -1524,7 +1534,11 @@ local function tokens()
 						if not Q.idKeys[k] then Q.idKeys[k] = true Q.idCount[id] = (Q.idCount[id] or 0) + 1 end
 					end
 					-- skipped tokens are left out of normal grabbing completely
-					if not (name and Q.has("skipList", name)) then tokenCache[#tokenCache + 1] = pos end
+					if not (name and Q.has("skipList", name)) then
+						tokenCache[#tokenCache + 1] = pos
+						local k, tier = tokenKey(pos), Q.tier(name)
+						Q.tierAt[k] = math.min(tier, Q.tierAt[k] or tier)
+					end
 					info[#info + 1] = { pos = pos, name = name, id = id }
 				end
 			end
@@ -1546,14 +1560,14 @@ function Q.tokenAt(pos)
 	end
 	return false
 end
--- nearest free token within range of a point
+-- best tier first, then nearest, within range of a point
 local function nearestOf(list, from, range)
-	local best, bd = nil, range
+	local best, bd, bt = nil, range, 9
 	local now = tick()
 	for _, pos in ipairs(list) do
 		if (tried[tokenKey(pos)] or 0) < now then
-			local d = (pos - from).Magnitude
-			if d < bd then best, bd = pos, d end
+			local d, t = (pos - from).Magnitude, Q.tierAt[tokenKey(pos)] or 2
+			if d < range and (t < bt or (t == bt and d < bd)) then best, bd, bt = pos, d, t end
 		end
 	end
 	return best
@@ -1608,7 +1622,7 @@ local function inZone(pos, zone, pad)
 end
 local function bestToken(zone, from)
 	local zp, zs = zone.Position, zone.Size
-	local best, bd = nil, F.tokenRange
+	local best, bd, bt = nil, F.tokenRange, 9
 	local now = tick()
 	local list = {}
 	if F.tokens then for _, p in ipairs(tokens()) do list[#list + 1] = p end end
@@ -1617,8 +1631,8 @@ local function bestToken(zone, from)
 		if math.abs(pos.X - zp.X) < zs.X / 2 + 4 and math.abs(pos.Z - zp.Z) < zs.Z / 2 + 4 and math.abs(pos.Y - zp.Y) < 15 then
 			local k = tokenKey(pos)
 			if (tried[k] or 0) < now and not (F.avoid and threatNear(pos, F.avoidDist * 0.6)) then
-				local d = (pos - from).Magnitude
-				if d < bd then best, bd = pos, d end
+				local d, t = (pos - from).Magnitude, Q.tierAt[k] or 2
+				if d < F.tokenRange and (t < bt or (t == bt and d < bd)) then best, bd, bt = pos, d, t end
 			end
 		end
 	end
@@ -2020,6 +2034,7 @@ end
 local farmWas = false
 -- hover over the Vicious / Windy Bee: out of reach of the spikes, close enough for your bees
 function Q.stopHover()
+	Q.hold = nil
 	if Q.hovering then Q.hovering = false setCollide(true) end
 end
 function Q.bossPos(kind)
@@ -2066,10 +2081,8 @@ end
 function Q.hover(hrp, zone, boss, height, every)
 	local ground = zone.Position.Y + zone.Size.Y / 2
 	local goal = Vector3.new(boss.X, math.max(ground + height, boss.Y + 4), boss.Z)
-	if not Q.hovering then Q.hovering = true Q.hoverT = tick() setCollide(false) end
+	if not Q.hovering then Q.hovering = true Q.hoverChar = LP.Character setCollide(false) end
 	local now = tick()
-	local dt = math.min(now - (Q.hoverT or now), 0.1)
-	Q.hoverT = now
 	local to = goal - hrp.Position
 	local speed = F.travelSpeed
 	-- every few seconds drop to the field, or the game thinks it's empty and the Vicious Bee leaves
@@ -2090,8 +2103,19 @@ function Q.hover(hrp, zone, boss, height, every)
 			if (f.dip.at and now - f.dip.at >= 0.4) or now - f.dip.t0 > 2 then f.dip, f.lastDip = nil, now end
 		end
 	end
-	local step = math.max(speed * dt, 0.5)
-	setPos(hrp, to.Magnitude <= step and goal or (hrp.Position + to.Unit * step))
+	Q.hold = { goal = goal, speed = speed, beat = now }
+end
+-- every frame: a slow farm loop must not let you fall between its turns
+function Q.holdStep(dt)
+	local o = Q.hold
+	if not o or not Q.hovering or not F.autofarm or tick() - o.beat > 1.5 then return end
+	if LP.Character ~= Q.hoverChar then return end
+	local hrp, h = root(), hum()
+	if not hrp or (h and h.Health <= 0) then return end
+	local to = o.goal - hrp.Position
+	local step = math.max(o.speed * dt, 0.5)
+	setCollide(false)
+	setPos(hrp, to.Magnitude <= step and o.goal or (hrp.Position + to.Unit * step))
 	zeroVel(hrp)
 end
 
@@ -2125,17 +2149,19 @@ function Q.watchSprouts()
 		end
 	end
 end
--- closest token around the popped sprout; honey is left on the ground
+-- drops around the popped sprout: items only (no honey, no buffs), harder to get ones first, then nearest
 function Q.lootTarget(from)
 	tokens()
 	local now = tick()
-	local best, bd, bname = nil, math.huge, nil
+	local best, bd, bt, bname = nil, math.huge, 9, nil
 	for _, e in ipairs(Q.tokInfo) do
 		local flat = Vector3.new(e.pos.X - Q.loot.pos.X, 0, e.pos.Z - Q.loot.pos.Z).Magnitude
-		if flat < 110 and (tried[tokenKey(e.pos)] or 0) < now and e.name ~= "Honey"
+		-- if this executor can't read any token names we can't tell them apart, so take everything
+		local ok = Q.isItem(e.name) or (e.name == nil and Q.tex.good == 0)
+		if ok and flat < 110 and (tried[tokenKey(e.pos)] or 0) < now
 			and not (e.name and Q.has("skipList", e.name)) then
-			local d = (e.pos - from).Magnitude
-			if d < bd then best, bd, bname = e.pos, d, e.name or "no name" end
+			local d, t = (e.pos - from).Magnitude, Q.tier(e.name)
+			if t < bt or (t == bt and d < bd) then best, bd, bt, bname = e.pos, d, t, e.name or "no name" end
 		end
 	end
 	return best, bname
@@ -2202,6 +2228,7 @@ local function farmTick()
 		-- no hive in this server (trade hub): keep farming, the bag just stays full
 	end
 	-- fighting a Vicious / Windy Bee: stay above it until it's gone
+	if Q.hovering and Q.hoverChar ~= LP.Character then Q.stopHover() end
 	local boss = F.hoverBoss and (why == "Vicious Bee" or why == "Windy Bee") and Q.bossPos(why)
 	if boss and (Q.hovering or Vector3.new(boss.X - hrp.Position.X, 0, boss.Z - hrp.Position.Z).Magnitude < 70) then
 		if why == "Vicious Bee" and not Q.fightOn(hrp, zone, boss) then
@@ -2480,6 +2507,7 @@ Q.questStatus = "Off"
 Q.questTasks = {}
 Q.questReady = {}
 Q.npcCd = {}
+Q.handIns, Q.readyKeys = {}, {}
 Q.lastScan, Q.lastRound = 0, 0
 Q.COLOR_FIELD = { blue = "Blue Flower Field", red = "Mushroom Field", white = "Sunflower Field" }
 Q.MOB_WORDS = { { "ladybug", "Ladybug" }, { "rhino", "Rhino Beetle" }, { "spider", "Spider" }, { "mantis", "Mantis" }, { "scorpion", "Scorpion" }, { "werewolf", "Werewolf" } }
@@ -2526,10 +2554,27 @@ function Q.shown(o) -- it and everything it sits in is visible, and it's on the 
 	return p.X > -5 and p.Y > -60 and p.X < vw and p.Y < vh
 end
 -- returns the card's "Gathers:" line and its X
+-- like GetDescendants, but takes a breather so a big screen doesn't freeze the script
+function Q.scanGui(from)
+	local out, stack, n = {}, { from }, 0
+	while #stack > 0 do
+		local o = table.remove(stack)
+		local ok, kids = pcall(function() return o:GetChildren() end)
+		for _, c in ipairs(ok and kids or {}) do
+			out[#out + 1], stack[#stack + 1] = c, c
+		end
+		n = n + 1
+		if n % 100 == 0 then task.wait() end
+	end
+	return out
+end
 function Q.findBeeCard()
 	local gui = LP:FindFirstChild("PlayerGui")
 	if not gui then return nil end
-	for _, d in ipairs(gui:GetDescendants()) do
+	local n = 0
+	for _, d in ipairs(Q.scanGui(gui)) do
+		n = n + 1
+		if n % 150 == 0 then task.wait() end
 		if Q.guiText(d) == "Gathers:" and Q.shown(d) then
 			local up = d.Parent
 			for _ = 1, 5 do
@@ -2553,7 +2598,7 @@ function Q.beeTick()
 		local t0 = tick()
 		label, x = Q.findBeeCard()
 		b.label, b.x = label, x
-		b.wait = math.max(1, (tick() - t0) * 10) -- slow executor = look less often
+		b.wait = math.clamp((tick() - t0) * 10, 1, 4) -- slow executor = look less often
 		if not x then b.tries = 0 return end
 	end
 	if Q.uiBusy then return end
@@ -2574,6 +2619,14 @@ function Q.beeTick()
 	end
 end
 
+-- quests the game won't let you hand in: ignored completely
+function Q.bugged(title, text)
+	local t = tostring(title):gsub("<[^<>]*>", ""):gsub("%s+", " "):lower()
+	if t:find("a bit of both", 1, true) then return true end
+	local x = tostring(text):gsub("<[^<>]*>", ""):gsub("%s+", " "):lower()
+	return x:find("75,000,000", 1, true) ~= nil and x:find("talk to black bear", 1, true) ~= nil
+		and (x:find("red pollen", 1, true) ~= nil or x:find("blue pollen", 1, true) ~= nil)
+end
 function Q.readQuests()
 	local sg = LP.PlayerGui.ScreenGui
 	local qf = sg.Menus.Children.Quests
@@ -2608,7 +2661,7 @@ function Q.readQuests()
 			if d.Name == "Description" and d.Parent and d.Parent.Name == "TaskBar" then
 				local title = ""
 				pcall(function() title = d.Parent.Parent.TitleBarBG.TitleBar.Text end)
-				list[#list + 1] = { text = d.Text, quest = title }
+				if not Q.bugged(title, d.Text) then list[#list + 1] = { text = d.Text, quest = title } end
 			end
 		end
 	else
@@ -2684,11 +2737,19 @@ end
 
 -- pollen quests only: "defeat" tasks are ignored (second value stays nil so no mob is ever hunted for a quest)
 function Q.planQuests(list)
-	local ready = {}
+	local ready, counted = {}, {} -- ready[npc] = how many of their quests say "Talk to"
 	for _, tk in ipairs(list) do
 		local npc = tostring(tk.text):match("Talk to ([^%.\n]+)%.")
-		if npc then ready[npc] = true end
+		local key = npc and (npc .. "|" .. tostring(tk.quest))
+		if key and not counted[key] then
+			counted[key] = npc
+			if (Q.handIns[key] or 0) < 3 then ready[npc] = (ready[npc] or 0) + 1 end
+		end
 	end
+	for key in pairs(Q.handIns) do
+		if not counted[key] then Q.handIns[key] = nil end -- it went through
+	end
+	Q.readyKeys = counted
 	Q.questRank = Q.rankFields(list)
 	local best = Q.questRank[1]
 	return best and best.name or nil, nil, ready
@@ -2865,10 +2926,20 @@ function Q.questTick()
 		local ok = pcall(Q.talkTo, n)
 		Q.uiBusy = false
 		-- that was a hand-in: talk to them a second time to pick up the next quest
-		if ok and seen[n] and running and F.autoQuest then
-			task.wait(1.5)
-			pcall(Q.talkTo, n)
-			Q.uiBusy = false
+		if ok and seen[n] then
+			for key, npc in pairs(Q.readyKeys) do
+				if npc == n then
+					Q.handIns[key] = (Q.handIns[key] or 0) + 1
+					if Q.handIns[key] == 3 then toast("Hand-in not working", "Leaving one of " .. n .. "'s quests alone", 6) end
+				end
+			end
+			-- once more per finished quest (some bears have two during Beesmas)
+			for _ = 1, math.min(Q.questReady[n] or 1, 2) do
+				if not running or not F.autoQuest then break end
+				task.wait(1.5)
+				pcall(Q.talkTo, n)
+				Q.uiBusy = false
+			end
 		end
 		task.wait(0.4)
 	end
@@ -3184,7 +3255,10 @@ function Q.matScan()
 	if not from then return end
 	local t0, seen = tick(), {}
 	local ok = pcall(function()
-		for _, d in ipairs(from:GetDescendants()) do
+		local count = 0
+		for _, d in ipairs(Q.scanGui(from)) do
+			count = count + 1
+			if count % 150 == 0 then task.wait() end
 			local ok2, text = pcall(function()
 				if d.ClassName == "TextLabel" or d.ClassName == "TextButton" then return d.Text end
 			end)
@@ -3209,7 +3283,7 @@ function Q.matScan()
 	end)
 	if ok then m.last, m.first = seen, false end
 	if m.box and tick() - m.seenAt > 60 then m.box = nil end -- the screen was rebuilt (respawn): look again
-	m.wait = math.max(0.5, (tick() - t0) * 10) -- slow executor = look less often
+	m.wait = math.clamp((tick() - t0) * 10, 0.5, 8) -- slow executor = look less often
 end
 -- "Royal Jelly x3" lines, most collected first
 function Q.matList()
@@ -4370,6 +4444,18 @@ task.spawn(function()
 	end
 end)
 
+-- hold the hover position
+task.spawn(function()
+	local last = tick()
+	while running do
+		local now = tick()
+		local dt = math.min(now - last, 0.1)
+		last = now
+		if traveling == 0 and not converting and not toyBusy then pcall(Q.holdStep, dt) end
+		task.wait()
+	end
+end)
+
 -- auto swing
 task.spawn(function()
 	while running do
@@ -4439,8 +4525,8 @@ task.spawn(function()
 end)
 
 if not hadConfig then
-	toast("Bee Swarm Hub loaded", "Press " .. F.menuKey .. " to open / close the menu", 8)
+	toast("Bee Swarm Hub loaded (v32)", "Press " .. F.menuKey .. " to open / close the menu", 8)
 else
-	toast("Bee Swarm Hub loaded", "Config restored. " .. F.menuKey .. " = menu", 5)
+	toast("Bee Swarm Hub loaded (v32)", "Config restored. " .. F.menuKey .. " = menu", 5)
 end
 print("[BeeHub] loaded - press " .. F.menuKey .. " for the menu")
