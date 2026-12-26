@@ -149,7 +149,7 @@ local F = {
 	skipList = "", espMode = "All tokens", espList = "Royal Jelly,Star Jelly,Mythic Egg,Diamond Egg,Gold Egg,Ticket,Red Petal", espUnknown = true, catchFalling = true, catchPetals = true, dodgeDisks = true,
 	-- stickers / mobs / quests
 	autoStickers = false, stickerMins = 3,
-	autoMobs = false, mobList = "Ladybug,Rhino Beetle,Mantis,Scorpion,Spider,Werewolf", mobRadius = 14,
+	autoMobs = false, 
 	autoQuest = false, questMins = 5, questBees = 25, dlgClicks = 30, dlgDelay = 0.1, questRefresh = 45,
 	hoverBoss = true, hoverHeight = 14, viciousHeight = 22, riseDelay = 3, fieldTouch = 5, closeBeeCard = true, eventsFirst = true, sproutLootSecs = 30,
 	sproutList = "Sticker,Supreme,Legendary,Festive,Epic,Gummy,Moon,Rare,Common,Debug,Unknown",
@@ -166,7 +166,7 @@ local TOYS = {
 	{ "Free Ant Pass Dispenser", true }, { "Free Robo Pass Dispenser", false }, { "Wealth Clock", true },
 	{ "Blue Field Booster", true }, { "Red Field Booster", true }, { "Field Booster", true },
 	{ "Glue Dispenser", false }, { "Honeystorm", false }, { "Sprout Summoner", false },
-	{ "Mythic Meteor Shower", false },
+	{ "Mythic Meteor Shower", false }, { "Stockings", true }, -- Beesmas, hourly
 }
 for _, t in ipairs(TOYS) do F["toy_" .. t[1]] = t[2] end
 
@@ -1572,8 +1572,16 @@ local function nearestOf(list, from, range)
 	end
 	return best
 end
+-- floating for too long makes tokens harder to pick up: every 3.5s, land for half a second
+function Q.touchGround()
+	if F.legit or tick() - (Q.touchT or 0) < 3.5 then return end
+	setCollide(true) -- nothing holds you now, so you drop onto the ground
+	task.wait(0.5)
+	Q.touchT = tick()
+end
 -- fly onto a token; if we can't get there (death / yanked back) skip that spot for 10 min
 local function grabToken(pos, abort)
+	Q.touchGround()
 	local key = tokenKey(pos)
 	tried[key] = tick() + 4
 	-- stop flying if the token disappears on the way (someone took it / it timed out / we touched it)
@@ -1593,7 +1601,17 @@ local function grabToken(pos, abort)
 		return false
 	end
 	-- still there after we stood on it = we can't take it
-	task.wait(0.35)
+	local hold, spot = tick() + 0.35, pos + Vector3.new(0, 2, 0)
+	repeat -- stay up while checking; landing is done on its own timer
+		local hrp = root()
+		if hrp and not F.legit then
+			setCollide(false)
+			setPos(hrp, spot)
+			zeroVel(hrp)
+		end
+		task.wait()
+	until tick() >= hold
+	setCollide(true)
 	tokenT = 0
 	for _, p in ipairs(tokens()) do
 		if (p - pos).Magnitude < 3 then tried[key] = tick() + 600 return false end
@@ -2197,6 +2215,13 @@ local function farmTick()
 		return
 	end
 
+	if F.autoMobs and Q.touring then -- the field tour has the character
+		Q.stopHover()
+		inFieldNow = false
+		task.wait(0.2)
+		return
+	end
+
 	Q.watchSprouts()
 	if Q.loot then
 		local pos, name = Q.lootTarget(hrp.Position)
@@ -2269,6 +2294,7 @@ local function farmTick()
 		if n then task.wait(0.3) tapKey(0x30 + n) end
 	end
 	inFieldNow = true
+	Q.touchGround()
 
 	-- keep away from monsters
 	if F.avoid then
@@ -2331,171 +2357,92 @@ function Q.clickGui(obj)
 	end)
 end
 
--- auto mob kills ---------------------------------------------------------------------------
--- workspace.MonsterSpawners.<name>: MonsterType, Territory (field / area part), Cooldown,
--- and a TimerLabel that only shows while the spawner is on cooldown
+-- auto farm mobs: tour every field you can enter, stand in each for a bit, pick up what drops
 Q.mobStatus = "Off"
-Q.mobCd = {}
-Q.kills = 0
-function Q.wantMob(t)
-	return (F.autoMobs and Q.has("mobList", t)) or (F.autoQuest and Q.questMob == t) or false
-end
-function Q.spawnerReady(s)
-	if (Q.mobCd[s] or 0) > tick() then return false end
-	local busy = false
-	pcall(function()
-		for _, d in ipairs(s:GetDescendants()) do
-			if d.Name == "TimerLabel" and d.Visible then
-				local g = d.Parent
-				if not (g and g.ClassName == "BillboardGui" and g.Enabled == false) then busy = true end
-			end
+Q.tourDone, Q.tourCount = {}, 0
+Q.tourNext, Q.touring = 0, false -- one round through every field, once an hour
+Q.TOUR_SKIP = { ["Sunflower Field"] = true, ["Dandelion Field"] = true, ["Cactus Field"] = true,
+	["Mountain Top Field"] = true, ["Stump Field"] = true }
+-- the closest unlocked field not visited yet this round (nil = round finished)
+function Q.nextField(from)
+	local best, bd = nil, math.huge
+	for name, d in pairs(Q.FIELD_DATA) do
+		local z = d[4] <= F.questBees and not Q.TOUR_SKIP[name] and not Q.tourDone[name] and workspace.FlowerZones:FindFirstChild(name)
+		if z then
+			local dist = (z.Position - from).Magnitude
+			if dist < bd then best, bd = z, dist end
 		end
-	end)
-	return not busy
-end
-function Q.spawnerPos(s)
-	local ok, p = pcall(function() return s.Position end)
-	if ok and p then return p end
-	local pp = partOf(s)
-	return pp and pp.Position
-end
-function Q.findMob(t, near, range)
-	local best, bd = nil, range
-	pcall(function()
-		for _, m in ipairs(workspace.Monsters:GetChildren()) do
-			if m.Name:sub(1, #t) == t then
-				local p = partOf(m)
-				if p then
-					local d = (p.Position - near).Magnitude
-					if d < bd then best, bd = m, d end
-				end
-			end
-		end
-	end)
+	end
 	return best
 end
-function Q.readySpawners()
-	local list = {}
-	pcall(function()
-		for _, s in ipairs(workspace.MonsterSpawners:GetChildren()) do
-			local ok, t = pcall(function() return s.MonsterType.Value end)
-			if ok and t and Q.wantMob(t) and Q.spawnerReady(s) then list[#list + 1] = s end
-		end
-	end)
-	return list
-end
-function Q.fightSpawner(s)
-	local t = s.MonsterType.Value
-	local sp = Q.spawnerPos(s)
-	local goal = sp
-	pcall(function()
-		local tp = partOf(s.Territory.Value)
-		if tp then goal = tp.Position end
-	end)
-	if not goal then Q.mobCd[s] = tick() + 300 return false end
-	local gen = Q.gen
-	local function abort() return not running or not (F.autoMobs or F.autoQuest) or Q.gen ~= gen end
+function Q.visitField(zone)
+	local gen, startChar = Q.gen, LP.Character
+	local function abort() return not running or not F.autoMobs or Q.gen ~= gen or LP.Character ~= startChar end
+	local zp, zs = zone.Position, zone.Size
+	Q.tourDone[zone.Name] = true -- also if we can't get there, so it moves on
 	Q.beat = tick()
-	Q.mobStatus = "Going to " .. t
-	state = "Mob kill: " .. t
-	if not travel(goal + Vector3.new(0, 4, 0), F.travelSpeed, abort) then Q.mobCd[s] = tick() + 30 return false end
-	-- it spawns once you're in its area
-	local mob
-	local w0 = tick()
-	while running and tick() - w0 < 8 do
-		mob = Q.findMob(t, sp or goal, 220)
-		if mob then break end
-		task.wait(0.3)
-	end
-	if not mob then
-		-- didn't spawn = it was still on cooldown: leave it for a full cooldown (stops bouncing between spawns)
-		local cd0 = 300
-		pcall(function() cd0 = s.Cooldown.Value end)
-		Q.mobCd[s] = tick() + cd0
-		Q.mobStatus = t .. " not ready yet"
-		return false
-	end
-	-- circle it so your bees attack, with little hops to dodge hits
-	Q.beat = tick()
-	Q.mobStatus = "Fighting " .. mob.Name
-	state = "Fighting " .. mob.Name
-	local startChar = LP.Character
-	local a, last, t0 = math.random() * 6.28, tick(), tick()
-	local killed, lastPos = false, nil
-	while running and not abort() and tick() - t0 < 75 do
-		if LP.Character ~= startChar then break end
-		local h = hum()
-		if not h or h.Health <= 0 then break end
-		local mp = mob.Parent and partOf(mob)
-		if not mp then killed = true break end
-		-- dead but not removed yet
-		local mh = mob:FindFirstChildOfClass("Humanoid")
-		if mh and mh.Health <= 0 then killed = true break end
-		local hrp = root()
-		if not hrp then break end
+	Q.mobStatus = "Going to " .. zone.Name
+	state = "Mobs: " .. zone.Name
+	if not travel(zp + Vector3.new(0, 4, 0), F.travelSpeed, abort) then return end
+	setCollide(true) -- stand on the ground
+	local t0, last = tick(), tick()
+	while not abort() and tick() - t0 < 20 do
+		local h, hrp = hum(), root()
+		if not hrp or not h or h.Health <= 0 then break end
+		Q.beat = tick()
+		Q.mobStatus = zone.Name .. " (" .. math.ceil(20 - (tick() - t0)) .. "s)"
 		local now = tick()
 		local dt = math.min(now - last, 0.1)
 		last = now
-		a = a + dt * (F.fieldSpeed / F.mobRadius)
-		local m = mp.Position
-		lastPos = m
-		local hop = ((now - t0) % 1.6 < 0.4) and 5 or 0
-		local goalP = Vector3.new(m.X + math.cos(a) * F.mobRadius, m.Y + 2 + hop, m.Z + math.sin(a) * F.mobRadius)
-		if F.legit then
-			-- walk circles around it, jump on the hop beat
-			local h = hum()
-			if h then
-				Q.walkStep(h, hrp, Vector3.new(goalP.X, hrp.Position.Y, goalP.Z), dt)
-				if hop > 0 and tick() - (Q.lastHop or 0) > 1.2 then Q.lastHop = tick() Q.jump(h) end
-			end
+		local p = hrp.Position
+		local th = F.avoid and threatNear(p, F.avoidDist)
+		local tokenPos
+		if th then -- same "avoid monsters" setting as farming
+			local away = Vector3.new(p.X - th.pos.X, 0, p.Z - th.pos.Z)
+			if away.Magnitude < 0.1 then away = Vector3.new(1, 0, 0) end
+			local goal = p + away.Unit * math.min(F.fieldSpeed * dt, 4)
+			goal = Vector3.new(math.clamp(goal.X, zp.X - zs.X / 2 + 3, zp.X + zs.X / 2 - 3), p.Y, math.clamp(goal.Z, zp.Z - zs.Z / 2 + 3, zp.Z + zs.Z / 2 - 3))
+			setPos(hrp, goal)
 		else
-			local d = goalP - hrp.Position
-			if d.Magnitude > 0.05 then
-				setPos(hrp, hrp.Position + d.Unit * math.min(d.Magnitude, F.fieldSpeed * 2 * dt), m)
+			local here = {}
+			for _, pos in ipairs(tokens()) do
+				if inZone(pos, zone) then here[#here + 1] = pos end
 			end
-			zeroVel(hrp)
+			tokenPos = nearestOf(here, p, F.tokenRange)
 		end
-		task.wait()
-	end
-	local cd = 300
-	pcall(function() cd = s.Cooldown.Value end)
-	Q.mobCd[s] = tick() + (killed and (cd + 5) or math.max(cd, 120))
-	if killed then
-		Q.kills = Q.kills + 1
-		Q.mobStatus = "Killed " .. t
-		toast("Killed " .. t, "Grabbing the loot")
-		-- loot drops as tokens around where it died
-		local l0 = tick()
-		while running and lastPos and tick() - l0 < 6 do
-			local hrp = root()
-			local tk = hrp and nearestOf(tokens(), lastPos, 45)
-			if not tk then break end
-			grabToken(tk, abort)
+		if tokenPos then
+			grabToken(tokenPos, abort)
+		else
+			task.wait()
 		end
-	else
-		Q.mobStatus = "Gave up on " .. t
 	end
-	return killed
+	if not abort() then Q.tourCount = Q.tourCount + 1 end
 end
 function Q.mobTick()
-	if not (F.autoMobs or (F.autoQuest and Q.questMob)) then
+	if not F.autoMobs then
 		Q.mobStatus = "Off"
+		Q.touring = false
 		return
 	end
+	if not Q.touring then
+		if tick() < Q.tourNext then
+			Q.mobStatus = "Next round in " .. math.ceil((Q.tourNext - tick()) / 60) .. "m"
+			return
+		end
+		Q.touring, Q.tourDone, Q.tourNext = true, {}, tick() + 3600
+	end
 	if toyBusy or converting or F.fly then return end
-	local h = hum()
-	local hrp = root()
+	local h, hrp = hum(), root()
 	if not h or h.Health <= 0 or not hrp then return end
-	local list = Q.readySpawners()
-	if #list == 0 then Q.mobStatus = "Waiting for spawns" return end
-	table.sort(list, function(x, y)
-		local px, py = Q.spawnerPos(x), Q.spawnerPos(y)
-		if not px or not py then return px ~= nil end
-		return (px - hrp.Position).Magnitude < (py - hrp.Position).Magnitude
-	end)
+	local zone = Q.nextField(hrp.Position)
+	if not zone then -- been to every field: back to quests / farming / bosses until next hour
+		Q.touring = false
+		toast("Mob round finished", "Back to normal. Next round in " .. math.max(0, math.ceil((Q.tourNext - tick()) / 60)) .. "m", 5)
+		return
+	end
 	toyBusy = true
-	local ok, e = pcall(Q.fightSpawner, list[1])
-	if not ok then Q.mobStatus = "Error: " .. tostring(e) Q.mobCd[list[1]] = tick() + 60 end
+	local ok, e = pcall(Q.visitField, zone)
+	if not ok then Q.mobStatus = "Error: " .. tostring(e) end
 	toyBusy = false
 	setCollide(true)
 end
@@ -2985,8 +2932,46 @@ local function toyCooldown(t)
 	local ok, v = pcall(function() return t.Cooldown.Value end)
 	return (ok and tonumber(v)) or 3600
 end
-local function useToy(name)
+-- by name; event machines can be named a bit differently ("Beesmas Stockings"), so allow that for them
+function Q.findToy(name)
 	local t = workspace.Toys:FindFirstChild(name)
+	if t or name ~= "Stockings" then return t end
+	for _, c in ipairs(workspace.Toys:GetChildren()) do
+		if c.Name:lower():find("stocking", 1, true) then return c end
+	end
+end
+-- seconds left when the prompt shows a countdown like "(55:34)"
+function Q.countdown(txt)
+	local h, m, sec = tostring(txt):match("%((%d+):(%d%d):(%d%d)%)")
+	if h then return h * 3600 + m * 60 + sec end
+	m, sec = tostring(txt):match("%((%d+):(%d%d)%)")
+	return m and m * 60 + sec or nil
+end
+-- the Stockings drop 3 things, one under each: pick up whatever is new around them (not honey)
+function Q.grabDrops(center, before)
+	local function abort() return not running end
+	task.wait(2.5)
+	local got = 0
+	for _ = 1, 8 do
+		if not running then break end
+		tokenT = 0
+		tokens()
+		local from = root() and root().Position or center
+		local best, bd = nil, math.huge
+		for _, e in ipairs(Q.tokInfo) do
+			local k = tokenKey(e.pos)
+			if not before[k] and e.name ~= "Honey" and (e.pos - center).Magnitude < 35 and (tried[k] or 0) < tick() then
+				local d = (e.pos - from).Magnitude
+				if d < bd then best, bd = e.pos, d end
+			end
+		end
+		if not best then break end
+		if grabToken(best, abort) then got = got + 1 end
+	end
+	return got
+end
+local function useToy(name)
+	local t = Q.findToy(name)
 	if not t then return false end
 	local pl = partOf(t)
 	if not pl then return false end
@@ -2994,6 +2979,19 @@ local function useToy(name)
 	toyStatus = "Going to " .. name
 	if not travel(pl.Position + Vector3.new(0, 3.5, 0), F.travelSpeed, function() return not running end) then return false end
 	task.wait(0.7)
+	local left = Q.countdown(promptText())
+	if left then -- still cooling down: come back when it's over, not a full cooldown from now
+		lastUsed[name] = tick() - (toyCooldown(t) + 20) + left + 5
+		saveToyTimes()
+		toyStatus = name .. " ready in " .. math.ceil(left / 60) .. "m"
+		return false
+	end
+	local before = {}
+	if name == "Stockings" then
+		tokenT = 0
+		tokens()
+		for _, e in ipairs(Q.tokInfo) do before[tokenKey(e.pos)] = true end
+	end
 	local pressed = false
 	for _ = 1, 3 do
 		local txt = promptText()
@@ -3006,9 +3004,26 @@ local function useToy(name)
 	end
 	if not pressed then tapKey(0x45) end
 	task.wait(1.2)
+	if name == "Stockings" then
+		-- make sure E actually went through: the third try also clicks the button at the top
+		for _ = 1, 3 do
+			local txt = promptText()
+			if txt == "" or Q.countdown(txt) then break end
+			pressed = true
+			pressPrompt()
+			task.wait(0.8)
+		end
+		local txt = promptText()
+		if not pressed or (txt ~= "" and not Q.countdown(txt)) then -- never got it: try again in 2 minutes, not an hour
+			lastUsed[name] = tick() - (toyCooldown(t) + 20) + 120
+			toyStatus = "Couldn't press E at the Stockings, retrying soon"
+			return false
+		end
+	end
 	lastUsed[name] = tick()
 	saveToyTimes()
 	toyStatus = "Used " .. name
+	if name == "Stockings" then toyStatus = "Stockings: picked up " .. Q.grabDrops(pl.Position, before) end
 	return true
 end
 local function dueToys()
@@ -3016,7 +3031,7 @@ local function dueToys()
 	for _, e in ipairs(TOYS) do
 		local name = e[1]
 		if F["toy_" .. name] then
-			local t = workspace.Toys:FindFirstChild(name)
+			local t = Q.findToy(name)
 			if t and (not lastUsed[name] or tick() - lastUsed[name] > toyCooldown(t) + 20) then due[#due + 1] = name end
 		end
 	end
@@ -3374,7 +3389,7 @@ function Q.hookFields()
 		{ "Honey / hour", fmt(dt > 5 and (stat("Honey") - session.honey0) / dt * 3600 or 0) },
 		{ "Bag", fmt(stat("Pollen")) .. " / " .. fmt(stat("Capacity")) },
 		{ "Converts", tostring(session.converts) }, { "Tokens", tostring(session.tokens) },
-		{ "Deaths", tostring(session.deaths) }, { "Kills", tostring(Q.kills) }, { "Running for", fmtTime(dt) },
+		{ "Deaths", tostring(session.deaths) }, { "Mob fields visited", tostring(Q.tourCount) }, { "Running for", fmtTime(dt) },
 	}
 	rest[#rest + 1] = { "Vicious Bees", tostring(Q.done.vicious) }
 	rest[#rest + 1] = { "Windy Bees", tostring(Q.done.windy) }
@@ -3523,7 +3538,7 @@ do
 	st:Label(function() return "Honey: " .. fmt(stat("Honey")) end)
 	st:Label(function() return "Gained: +" .. fmt(stat("Honey") - session.honey0) .. "  (" .. fmt(honeyRate()) .. "/h)" end)
 	st:Label(function() return "Converts: " .. session.converts .. "   Tokens: " .. session.tokens .. "   Deaths: " .. session.deaths end)
-	st:Label(function() return "Kills: " .. Q.kills end)
+	st:Label(function() return "Mob fields visited: " .. Q.tourCount end)
 	st:Label(function() return "Session: " .. fmtTime(tick() - session.t0) end)
 	st:Button("Unstuck (F7)", function() Q.unstuck("button") end)
 	st:Button("Reset stats", function()
@@ -3731,21 +3746,10 @@ do
 		end)
 	end
 
-	local m = qt:Section("Auto mob kills", "Right")
-	m:Toggle("Auto kill mobs", "autoMobs", nil, "Goes to each mob spawn when it's ready and circles the mob so your bees kill it, then grabs the loot")
-	m:MultiDrop("Which mobs", "mobList", Q.MOB_TYPES, "Strong ones (Tunnel Bear, King Beetle, Snail, Crab, Commando) can kill weak hives")
-	m:Slider("Circle distance", "mobRadius", 8, 30, 1, "", nil, "How far from the mob you circle")
+	local m = qt:Section("Auto farm mobs", "Right")
+	m:Toggle("Auto farm mobs", "autoMobs", function() Q.tourNext, Q.touring = 0, false end, "Once an hour: 20s in every field your bee count unlocks, then back to quests / farming / bosses")
 	m:Label(function() return "Mobs: " .. Q.mobStatus end, C.text)
-	m:Label(function()
-		local c = 0
-		pcall(function()
-			for _, s in ipairs(workspace.MonsterSpawners:GetChildren()) do
-				local ok, t = pcall(function() return s.MonsterType.Value end)
-				if ok and Q.has("mobList", t) and Q.spawnerReady(s) then c = c + 1 end
-			end
-		end)
-		return c .. " picked spawns ready   Kills: " .. Q.kills
-	end)
+	m:Label(function() return "Fields visited: " .. Q.tourCount end)
 
 	local s = qt:Section("Auto hidden stickers", "Right")
 	s:Toggle("Auto find stickers", "autoStickers", nil, "Collects hidden stickers by itself whenever there are ones you haven't clicked")
@@ -4525,8 +4529,8 @@ task.spawn(function()
 end)
 
 if not hadConfig then
-	toast("Bee Swarm Hub loaded (v32)", "Press " .. F.menuKey .. " to open / close the menu", 8)
+	toast("Bee Swarm Hub loaded (v44)", "Press " .. F.menuKey .. " to open / close the menu", 8)
 else
-	toast("Bee Swarm Hub loaded (v32)", "Config restored. " .. F.menuKey .. " = menu", 5)
+	toast("Bee Swarm Hub loaded (v44)", "Config restored. " .. F.menuKey .. " = menu", 5)
 end
 print("[BeeHub] loaded - press " .. F.menuKey .. " for the menu")
